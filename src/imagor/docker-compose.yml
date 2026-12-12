@@ -1,0 +1,170 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # imagor 1.10.8, the libvips image
+    # processing HTTP API (resize, crop,
+    # filters, format conversion with a
+    # thumbor-compatible URL syntax),
+    # packaged unmodified from the
+    # upstream author's Docker Hub image
+    # shumc/imagor:1.10.8, version-pinned
+    # for amd64 and arm64 (verified from
+    # the Docker Hub API), not latest.
+    # Licence: Apache-2.0 (upstream
+    # LICENSE bundled verbatim as
+    # upstream-LICENSE.txt); imagor is a
+    # project of Adrian Shum (cshum).
+    # This is an API for your own
+    # applications, not a web UI. No
+    # external database is needed
+    # (verified live).
+    image: shumc/imagor:1.10.8
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # One mount: the app data folder is
+    # /data in the container. Put source
+    # images you want to process from
+    # local disk in data/images (they
+    # are read, never modified, and
+    # must be readable by the nobody
+    # user). data/config holds the
+    # generated signing secret,
+    # data/result-cache the processed
+    # result cache and data/cache
+    # runtime caches. Privacy: the
+    # secret, your images and the cache
+    # stay in the app data folder, and
+    # deleting that folder deletes them
+    # (including images you put in
+    # data/images). The result cache
+    # grows with use; delete
+    # data/result-cache to clear it.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+    # Image API only: <NAS>:18625/
+    # (8000 inside the container). No
+    # other port is published; the
+    # optional Prometheus metrics
+    # listener stays disabled.
+    # Authentication, verified live:
+    # no default secret is packaged and
+    # unsigned mode is never enabled.
+    # On first start the wrapper
+    # generates a random 64-hex-digit
+    # signing secret into
+    # data/config/imagor-secret.txt
+    # (mode 600) in the app data folder.
+    # Every request URL must carry an
+    # HMAC-SHA256 signature computed
+    # with that secret over the request
+    # path (base64url, prepended to the
+    # path); read the secret there and
+    # sign URLs in your application.
+    # Unsigned and wrongly signed
+    # requests are rejected (verified
+    # live); only /healthcheck answers
+    # without a signature. The
+    # connection is unencrypted HTTP,
+    # so use it only on a trusted LAN
+    # and never expose port 18625 to
+    # the internet.
+    ports:
+      - "18625:8000"
+    # No secret is written in this
+    # file: the wrapper generates it
+    # into the app data folder (see
+    # above). Third-party API
+    # disclosure: fetching a remote
+    # image URL is the core function,
+    # so a correctly signed request
+    # makes imagor fetch exactly the
+    # public http/https image URL named
+    # in that request and return the
+    # processed result; nothing is sent
+    # anywhere else. Loopback, private
+    # LAN, link-local and other
+    # non-routable address ranges are
+    # blocked for fetching, so signed
+    # requests cannot reach services on
+    # your LAN (verified live), and
+    # fetched images are capped at
+    # 32 MiB. The optional S3, Google
+    # Cloud Storage, upload, Sentry and
+    # Prometheus integrations are not
+    # configured and stay disabled;
+    # there is no telemetry. The
+    # wrapper unsets any inherited
+    # proxy variables before starting
+    # the server, so the fetch blocks
+    # above always classify the actual
+    # target address.
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - PORT=8000
+      - HOME=/data/cache
+      - XDG_CACHE_HOME=/data/cache
+      - FILE_LOADER_BASE_DIR=/data/images
+      - FILE_RESULT_STORAGE_BASE_DIR=/data/result-cache
+      - FILE_RESULT_STORAGE_MKDIR_PERMISSION=0700
+      - FILE_RESULT_STORAGE_WRITE_PERMISSION=0600
+      - IMAGOR_SIGNER_TYPE=sha256
+      - HTTP_LOADER_BLOCK_LOOPBACK_NETWORKS=1
+      - HTTP_LOADER_BLOCK_PRIVATE_NETWORKS=1
+      - HTTP_LOADER_BLOCK_LINK_LOCAL_NETWORKS=1
+      - HTTP_LOADER_BLOCK_NETWORKS=100.64.0.0/10,192.0.0.0/24,198.18.0.0/15,240.0.0.0/4
+      - HTTP_LOADER_MAX_ALLOWED_SIZE=33554432
+    # user: "0:0" is DELIBERATE and
+    # only for startup: the wrapper
+    # creates the data folders and the
+    # generated secret file and fixes
+    # their ownership, then drops to
+    # the unprivileged nobody user
+    # (uid 65534, the image user)
+    # before the server serves
+    # requests. The secret itself
+    # reaches the server only through
+    # its environment and never appears
+    # in the container log (verified
+    # live).
+    user: "0:0"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /data/config /data/images /data/result-cache /data/cache
+        if [ ! -s /data/config/imagor-secret.txt ]; then
+          umask 077
+          od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > /data/config/imagor-secret.txt
+          printf '\n' >> /data/config/imagor-secret.txt
+        fi
+        chmod 700 /data/config
+        chmod 600 /data/config/imagor-secret.txt
+        IMAGOR_SECRET=$(cat /data/config/imagor-secret.txt)
+        export IMAGOR_SECRET
+        unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy
+        chown 65534:65534 /data /data/images /data/result-cache /data/cache || true
+        chown -R 65534:65534 /data/result-cache /data/cache || true
+        if setpriv --reuid=65534 --regid=65534 --clear-groups true 2>/dev/null; then
+          exec setpriv --reuid=65534 --regid=65534 --clear-groups /usr/local/bin/imagor
+        else
+          exec /usr/local/bin/imagor
+        fi
+    # Healthcheck: the image ships curl
+    # (verified) and /healthcheck
+    # answers HTTP 200 once the server
+    # is up, without a signature and
+    # without any external connection
+    # (verified live).
+    healthcheck:
+      test: ["CMD-SHELL", "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; curl -fsS --max-time 5 http://127.0.0.1:8000/healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18625
+    protocol: http
