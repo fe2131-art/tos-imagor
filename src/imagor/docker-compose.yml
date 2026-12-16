@@ -114,20 +114,22 @@ services:
       - HTTP_LOADER_BLOCK_LINK_LOCAL_NETWORKS=1
       - HTTP_LOADER_BLOCK_NETWORKS=100.64.0.0/10,192.0.0.0/24,198.18.0.0/15,240.0.0.0/4
       - HTTP_LOADER_MAX_ALLOWED_SIZE=33554432
-    # user: "0:0" is DELIBERATE and
-    # only for startup: the wrapper
-    # creates the data folders and the
-    # generated secret file and fixes
-    # their ownership, then drops to
-    # the unprivileged nobody user
-    # (uid 65534, the image user)
-    # before the server serves
-    # requests. The secret itself
-    # reaches the server only through
-    # its environment and never appears
-    # in the container log (verified
+    # Non-root (V1 rectification):
+    # the wrapper creates the data
+    # folders and the generated
+    # secret file in the app data
+    # folder (which the installer
+    # gives to uid 65534) and the
+    # server runs as the
+    # unprivileged nobody user
+    # (uid 65534, the image user),
+    # never as root. The secret
+    # itself reaches the server
+    # only through its environment
+    # and never appears in the
+    # container log (verified
     # live).
-    user: "0:0"
+    user: "65534:65534"
     entrypoint:
       - /bin/sh
       - -c
@@ -144,8 +146,6 @@ services:
         IMAGOR_SECRET=$(cat /data/config/imagor-secret.txt)
         export IMAGOR_SECRET
         unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy
-        chown 65534:65534 /data /data/images /data/result-cache /data/cache || true
-        chown -R 65534:65534 /data/result-cache /data/cache || true
         if setpriv --reuid=65534 --regid=65534 --clear-groups true 2>/dev/null; then
           exec setpriv --reuid=65534 --regid=65534 --clear-groups /usr/local/bin/imagor
         else
